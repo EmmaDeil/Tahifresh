@@ -273,7 +273,7 @@ export function Register() {
           Email
           <input type="email" required value={form.email} onChange={set('email')} autoComplete="email" />
         </Field>
-        <AreaField value={form.area} onChange={(v) => setForm((f) => ({ ...f, area: v }))} />
+        {/* <AreaField value={form.area} onChange={(v) => setForm((f) => ({ ...f, area: v }))} /> */}
         <Field>
           Street address (used for delivery)
           <input required value={form.address} onChange={set('address')} autoComplete="street-address" />
@@ -282,7 +282,7 @@ export function Register() {
           Password (at least 8 characters)
           <input
             type="password"
-            minLength={8}
+            minLength={6}
             required
             value={form.password}
             onChange={set('password')}
@@ -293,7 +293,7 @@ export function Register() {
           Confirm password
           <input
             type="password"
-            minLength={8}
+            minLength={6}
             required
             value={form.confirm}
             onChange={set('confirm')}
