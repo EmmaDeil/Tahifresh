@@ -2,25 +2,44 @@ import crypto from 'node:crypto';
 import cors from 'cors';
 import express from 'express';
 import { calcDeliveryFee, deliveryAreas, PICKUP_ADDRESS } from '../src/data/delivery.ts';
+import { isClosed, nextStatus, statusLabels } from '../src/data/orderStatus.ts';
 import { products } from '../src/data/products.ts';
-import { sendOrderEmails } from './mail.js';
+import { authRouter } from './auth.js';
+import {
+  getFeedback,
+  getOrder,
+  getOrderByToken,
+  insertOrder,
+  listOrders,
+  saveFeedback,
+  updateStatus,
+} from './db.js';
+import { limiter } from './limiter.js';
+import { sendFeedbackNotice, sendOrderEmails, sendStatusEmail } from './mail.js';
 
 const PORT = process.env.PORT || 4000;
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || '';
 const allowedOrigins = (process.env.CLIENT_ORIGINS || 'http://localhost:5173,https://emmadeil.github.io')
   .split(',')
   .map((o) => o.trim());
 
 const app = express();
+app.set('trust proxy', Number(process.env.TRUST_PROXY) || 0);
 app.use(cors({ origin: allowedOrigins }));
 app.use(express.json({ limit: '20kb' }));
+app.use('/api/auth', authRouter);
 
-// Simple in-memory limiter: 10 orders per IP per 10 minutes
-const hits = new Map();
-const rateLimit = (req, res, next) => {
-  const now = Date.now();
-  const recent = (hits.get(req.ip) || []).filter((t) => now - t < 10 * 60 * 1000);
-  if (recent.length >= 10) return res.status(429).json({ error: 'Too many orders, try again later.' });
-  hits.set(req.ip, [...recent, now]);
+const orderLimit = limiter(10);
+const adminLimit = limiter(100);
+const feedbackLimit = limiter(30);
+
+const sha = (s) => crypto.createHash('sha256').update(s).digest();
+const requireAdmin = (req, res, next) => {
+  if (!ADMIN_TOKEN) return res.status(503).json({ error: 'Admin access is not configured.' });
+  const given = (req.get('authorization') || '').replace(/^Bearer /, '');
+  if (!crypto.timingSafeEqual(sha(given), sha(ADMIN_TOKEN))) {
+    return res.status(401).json({ error: 'Invalid admin token.' });
+  }
   next();
 };
 
@@ -74,6 +93,7 @@ function buildOrder(body) {
         .toUpperCase()
         .padStart(4, '0')}`,
       createdAt: new Date().toISOString(),
+      feedbackToken: crypto.randomBytes(16).toString('hex'),
       customer,
       method,
       area: method === 'delivery' ? area : '',
@@ -90,22 +110,76 @@ function buildOrder(body) {
 
 app.get('/api/health', (_req, res) => res.json({ ok: true }));
 
-app.post('/api/orders', rateLimit, async (req, res) => {
+app.post('/api/orders', orderLimit, async (req, res) => {
   const { order, error } = buildOrder(req.body || {});
   if (error) return res.status(400).json({ error });
 
   try {
-    const result = await sendOrderEmails(order);
-    res.status(201).json({
-      orderId: order.id,
-      total: order.total,
-      deliveryFee: order.deliveryFee,
-      customerEmailSent: result.customerEmailSent,
-    });
+    insertOrder({ ...order, status: 'received' });
   } catch (err) {
-    console.error('Failed to send order emails', err);
-    res.status(502).json({ error: 'We could not process your order right now. Please try again.' });
+    console.error('Failed to save order', err);
+    return res.status(500).json({ error: 'We could not process your order right now. Please try again.' });
   }
+
+  const result = await sendOrderEmails(order);
+  res.status(201).json({
+    orderId: order.id,
+    total: order.total,
+    deliveryFee: order.deliveryFee,
+    customerEmailSent: result.customerEmailSent,
+  });
+});
+
+app.get('/api/admin/orders', adminLimit, requireAdmin, (_req, res) => {
+  res.json({ orders: listOrders() });
+});
+
+app.patch('/api/admin/orders/:id/status', adminLimit, requireAdmin, async (req, res) => {
+  const order = getOrder(req.params.id);
+  if (!order) return res.status(404).json({ error: 'Order not found.' });
+
+  const status = req.body?.status;
+  const allowed = status === 'cancelled' ? !isClosed(order.status) : status === nextStatus(order.method, order.status);
+  if (!allowed) {
+    return res
+      .status(409)
+      .json({ error: `Cannot change from "${statusLabels[order.status]}" to "${statusLabels[status] || status}".` });
+  }
+
+  updateStatus(order.id, status);
+  const emailSent = await sendStatusEmail({ ...order, status });
+  res.json({ orderId: order.id, status, emailSent });
+});
+
+app.get('/api/feedback/:token', feedbackLimit, (req, res) => {
+  const order = getOrderByToken(req.params.token);
+  if (!order) return res.status(404).json({ error: 'This feedback link is not valid.' });
+  res.json({
+    orderId: order.id,
+    customerName: order.customer.name,
+    items: order.items.map((i) => i.name),
+    canSubmit: order.status === 'delivered',
+    submitted: Boolean(getFeedback(order.id)),
+  });
+});
+
+app.post('/api/feedback/:token', feedbackLimit, async (req, res) => {
+  const order = getOrderByToken(req.params.token);
+  if (!order) return res.status(404).json({ error: 'This feedback link is not valid.' });
+  if (order.status !== 'delivered') {
+    return res.status(409).json({ error: 'Feedback opens once your order has been delivered.' });
+  }
+  if (getFeedback(order.id)) return res.status(409).json({ error: 'Feedback was already submitted. Thank you!' });
+
+  const rating = Number(req.body?.rating);
+  const comment = str(req.body?.comment, 1000);
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    return res.status(400).json({ error: 'Please choose a rating from 1 to 5.' });
+  }
+
+  saveFeedback(order.id, rating, comment);
+  await sendFeedbackNotice(order, rating, comment);
+  res.status(201).json({ ok: true });
 });
 
 app.listen(PORT, () => console.log(`Order server listening on http://localhost:${PORT}`));

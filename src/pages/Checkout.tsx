@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 import styled from 'styled-components';
+import { api } from '../api';
 import {
   Button,
   ButtonLink,
@@ -15,6 +16,7 @@ import {
   SummaryTotal,
   twoColumnLayout,
 } from '../components/ui';
+import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import {
   calcDeliveryFee,
@@ -25,8 +27,6 @@ import {
   type FulfilmentMethod,
 } from '../data/delivery';
 import { colors } from '../theme';
-
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:4000';
 
 const ErrorText = styled.p`
   color: #a24b3a;
@@ -101,16 +101,32 @@ export default function Checkout() {
   const [form, setForm] = useState({ name: '', email: '', phone: '', address: '', note: '' });
   const [method, setMethod] = useState<FulfilmentMethod>('delivery');
   const [area, setArea] = useState('');
+  const [addrChoice, setAddrChoice] = useState<'saved' | 'other'>('saved');
   const [payment, setPayment] = useState<'online' | 'transfer'>('online');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const nav = useNavigate();
+  const { user } = useAuth();
+
+  // Prefill from the logged-in account without overwriting anything already typed
+  useEffect(() => {
+    if (!user) return;
+    setForm((f) => ({
+      ...f,
+      name: f.name || `${user.firstName} ${user.lastName}`.trim(),
+      email: f.email || user.email,
+    }));
+  }, [user]);
 
   const set = (k: keyof typeof form) => (e: { target: { value: string } }) =>
     setForm((f) => ({ ...f, [k]: e.target.value }));
 
   const isDelivery = method === 'delivery';
-  const deliveryFee = calcDeliveryFee(method, area, subtotal);
+  const savedUsable = !!user && !!user.address && deliveryAreas.includes(user.area);
+  const useSaved = isDelivery && savedUsable && addrChoice === 'saved';
+  const finalArea = useSaved ? user!.area : area;
+  const finalAddress = useSaved ? user!.address : form.address;
+  const deliveryFee = calcDeliveryFee(method, finalArea, subtotal);
   const total = subtotal + deliveryFee;
 
   if (!items.length && !done) return <Navigate to="/cart" />;
@@ -142,28 +158,21 @@ export default function Checkout() {
     setSubmitting(true);
     setError('');
     try {
-      const res = await fetch(`${API_URL}/api/orders`, {
+      const data = await api<{ orderId: string; customerEmailSent: boolean }>('/api/orders', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           ...form,
           method,
-          area: isDelivery ? area : '',
-          address: isDelivery ? form.address : '',
+          area: isDelivery ? finalArea : '',
+          address: isDelivery ? finalAddress : '',
           payment,
           items: items.map((x) => ({ id: x.id, quantity: x.quantity })),
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || 'Could not place your order.');
       clear();
       setDone({ orderId: data.orderId, email: form.email, emailSent: data.customerEmailSent });
     } catch (err) {
-      setError(
-        err instanceof TypeError
-          ? 'Could not reach the order server. Please try again shortly.'
-          : (err as Error).message
-      );
+      setError((err as Error).message);
     } finally {
       setSubmitting(false);
     }
@@ -215,7 +224,32 @@ export default function Checkout() {
             Pick up on-site (free)
           </RadioField>
 
-          {isDelivery ? (
+          {isDelivery && savedUsable && (
+            <>
+              <RadioField>
+                <input
+                  type="radio"
+                  name="addr"
+                  checked={addrChoice === 'saved'}
+                  onChange={() => setAddrChoice('saved')}
+                />{' '}
+                <span>
+                  Use my saved address: <b>{user!.address}, {user!.area}</b>
+                </span>
+              </RadioField>
+              <RadioField>
+                <input
+                  type="radio"
+                  name="addr"
+                  checked={addrChoice === 'other'}
+                  onChange={() => setAddrChoice('other')}
+                />{' '}
+                Deliver to a different address
+              </RadioField>
+            </>
+          )}
+
+          {isDelivery && !useSaved ? (
             <FormGrid>
               <Field $full>
                 Delivery area
@@ -233,11 +267,11 @@ export default function Checkout() {
                 <input required value={form.address} onChange={set('address')} />
               </Field>
             </FormGrid>
-          ) : (
+          ) : !isDelivery ? (
             <p>
               Collect your order at: <b>{PICKUP_ADDRESS}</b>
             </p>
-          )}
+          ) : null}
 
           <Field>
             Order note (optional)
@@ -283,7 +317,7 @@ export default function Checkout() {
           <p>
             <span>{isDelivery ? 'Delivery' : 'Pick-up'}</span>
             <b>
-              {isDelivery && !area
+              {isDelivery && !finalArea
                 ? 'Select an area'
                 : deliveryFee
                   ? `₦${deliveryFee.toLocaleString()}`

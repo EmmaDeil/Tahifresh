@@ -45,6 +45,11 @@ function details(o) {
     ${o.note ? `<p>Note: ${esc(o.note)}</p>` : ''}`;
 }
 
+const send = async (mail) => {
+  const info = await transporter.sendMail(mail);
+  if (!SMTP_HOST) console.log(info.message);
+};
+
 export async function sendOrderEmails(o) {
   const adminMail = {
     from,
@@ -66,16 +71,90 @@ export async function sendOrderEmails(o) {
       <p>Tahi Fresh</p>`,
   };
 
-  const log = (info) => !SMTP_HOST && console.log(info.message);
+  // Each email is independent: the order is already saved, so a failure must not lose it
+  const [admin, customer] = await Promise.allSettled([send(adminMail), send(customerMail)]);
+  [admin, customer].forEach((r) => r.status === 'rejected' && console.error(`Email failed for ${o.id}`, r.reason));
+  return {
+    adminEmailSent: admin.status === 'fulfilled',
+    customerEmailSent: customer.status === 'fulfilled',
+  };
+}
 
-  // The admin must be notified, otherwise the order would be lost
-  log(await transporter.sendMail(adminMail));
+const SITE_URL = (process.env.SITE_URL || 'http://localhost:5173').replace(/\/$/, '');
+
+const statusCopy = (o) =>
+  ({
+    packed: ['Your order is packed', 'Your order has been packed and is getting ready.'],
+    in_transit: ['Your order is on its way', `Your order is on its way to ${esc(o.address)}.`],
+    ready_for_pickup: [
+      'Your order is ready for pick-up',
+      `Your order is ready. Please collect it at ${esc(o.address)}.`,
+    ],
+    delivered: [
+      o.method === 'pickup' ? 'Order collected' : 'Order delivered',
+      `Your order has been ${o.method === 'pickup' ? 'collected' : 'delivered successfully'}. Thank you for shopping with us!`,
+    ],
+    cancelled: [
+      'Your order was cancelled',
+      'Your order has been cancelled. If you did not expect this, please reply to this email.',
+    ],
+  })[o.status];
+
+export async function sendStatusEmail(o) {
+  const copy = statusCopy(o);
+  if (!copy) return false;
+  const [heading, text] = copy;
+
+  const feedback =
+    o.status === 'delivered'
+      ? `<p>We would love to hear how we did:</p>
+         <p><a href="${SITE_URL}/#/feedback/${o.feedbackToken}" style="background:#176a45;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">Leave feedback</a></p>`
+      : '';
 
   try {
-    log(await transporter.sendMail(customerMail));
-    return { customerEmailSent: true };
+    await send({
+      from,
+      to: o.customer.email,
+      subject: `${heading} - ${o.id}`,
+      html: `<h2>${heading}</h2><p>Hi ${esc(o.customer.name)},</p><p>${text}</p>
+        <p>Order number: <b>${o.id}</b></p>${feedback}<p>Tahi Fresh</p>`,
+    });
+    return true;
   } catch (err) {
-    console.error(`Customer email failed for ${o.id}`, err);
-    return { customerEmailSent: false };
+    console.error(`Status email failed for ${o.id}`, err);
+    return false;
+  }
+}
+
+export async function sendPasswordResetEmail(user, link, minutes) {
+  try {
+    await send({
+      from,
+      to: user.email,
+      subject: 'Reset your Tahi Fresh password',
+      html: `<h2>Reset your password</h2><p>Hi ${esc(user.firstName)},</p>
+        <p>We received a request to reset your password. This link works once and expires in ${minutes} minutes.</p>
+        <p><a href="${link}" style="background:#176a45;color:#fff;padding:12px 20px;border-radius:6px;text-decoration:none;font-weight:bold">Choose a new password</a></p>
+        <p>If you didn't ask for this, you can ignore this email and your password will stay the same.</p>
+        <p>Tahi Fresh</p>`,
+    });
+  } catch (err) {
+    console.error('Password reset email failed', err);
+  }
+}
+
+export async function sendFeedbackNotice(o, rating, comment) {
+  try {
+    await send({
+      from,
+      to: ADMIN_EMAIL,
+      replyTo: o.customer.email,
+      subject: `Feedback for ${o.id}: ${rating}/5`,
+      html: `<h2>New feedback for order ${o.id}</h2>
+        <p><b>${esc(o.customer.name)}</b> rated <b>${rating}/5</b></p>
+        <p>${comment ? esc(comment) : '(no comment)'}</p>`,
+    });
+  } catch (err) {
+    console.error(`Feedback notice failed for ${o.id}`, err);
   }
 }

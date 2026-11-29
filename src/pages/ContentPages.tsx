@@ -1,12 +1,11 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import styled, { css } from 'styled-components';
 import { Button, Eyebrow, Field, FormCard, displayTitle } from '../components/ui';
 import { colors, media } from '../theme';
 
-const ContentPage = styled.section<{ $narrow?: boolean; $legal?: boolean }>`
+const ContentPage = styled.section<{ $legal?: boolean }>`
   padding: 90px max(8vw, 20px);
-  max-width: ${(p) => (p.$narrow ? '600px' : '1200px')};
+  max-width: 1200px;
   margin: auto;
 
   > p {
@@ -199,59 +198,6 @@ export function FAQ() {
           {open === i && <p>{a}</p>}
         </Faq>
       ))}
-    </ContentPage>
-  );
-}
-
-// ─── Account ─────────────────────────────────────────────────────────────────
-
-export function Account() {
-  return (
-    <ContentPage $narrow>
-      <Eyebrow>Customer account</Eyebrow>
-      <h1>Welcome back</h1>
-
-      <FormCard onSubmit={(e) => e.preventDefault()}>
-        <Field>
-          Email
-          <input type="email" required />
-        </Field>
-        <Field>
-          Password
-          <input type="password" required />
-        </Field>
-        <Button $wide>Log in</Button>
-        <p>
-          New customer? <Link to="/register">Create an account</Link>
-        </p>
-      </FormCard>
-    </ContentPage>
-  );
-}
-
-// ─── Register ────────────────────────────────────────────────────────────────
-
-export function Register() {
-  return (
-    <ContentPage $narrow>
-      <Eyebrow>Join us</Eyebrow>
-      <h1>Create your account</h1>
-
-      <FormCard onSubmit={(e) => e.preventDefault()}>
-        <Field>
-          Full name
-          <input required />
-        </Field>
-        <Field>
-          Email
-          <input type="email" required />
-        </Field>
-        <Field>
-          Password
-          <input type="password" minLength={8} required />
-        </Field>
-        <Button $wide>Create account</Button>
-      </FormCard>
     </ContentPage>
   );
 }

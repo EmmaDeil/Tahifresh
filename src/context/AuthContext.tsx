@@ -1,50 +1,101 @@
-// Directory: src/context/AuthContext.tsx
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { api } from '../api';
 
-// Define the user structure mapping to your facility personnel records
-interface UserProfile {
-    id: string;
-    firstName: string;
-    lastName: string;
-    email: string;
-    role: 'admin' | 'technician' | 'manager' | 'customer';
-}
+export type UserProfile = {
+  id: number;
+  firstName: string;
+  lastName: string;
+  email: string;
+  area: string;
+  address: string;
+};
 
-interface AuthContextType {
-    user: UserProfile | null;
-    login: (userData: UserProfile) => void;
-    logout: () => void;
-    isAuthenticated: boolean;
-}
+type AuthResponse = { token: string; user: UserProfile };
 
+type RegisterInput = {
+  firstName: string;
+  lastName: string;
+  email: string;
+  password: string;
+  area: string;
+  address: string;
+};
+
+type AuthContextType = {
+  user: UserProfile | null;
+  loading: boolean;
+  isAuthenticated: boolean;
+  login: (email: string, password: string) => Promise<void>;
+  register: (input: RegisterInput) => Promise<void>;
+  updateAddress: (area: string, address: string) => Promise<void>;
+  logout: () => Promise<void>;
+};
+
+const TOKEN_KEY = 'tahifresh-token';
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const AuthProvider = ({ children }: { children: ReactNode }) => {
-    // In a production environment, initialize this by checking localStorage or a secure cookie
-    const [user, setUser] = useState<UserProfile | null>(null);
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [loading, setLoading] = useState(() => Boolean(localStorage.getItem(TOKEN_KEY)));
 
-    const login = (userData: UserProfile) => {
-        setUser(userData);
-        // Add logic here to persist the session (e.g., localStorage.setItem('user', JSON.stringify(userData)))
-    };
+  // Restore the session after a page refresh
+  useEffect(() => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    if (!token) return;
+    api<{ user: UserProfile }>('/api/auth/me', {}, token)
+      .then((r) => setUser(r.user))
+      .catch((e: Error) => {
+        // Only drop the token when the server says it is invalid, not when it is just unreachable
+        if (e.message === 'Please log in.') localStorage.removeItem(TOKEN_KEY);
+      })
+      .finally(() => setLoading(false));
+  }, []);
 
-    const logout = () => {
-        setUser(null);
-        // Add logic here to clear the session (e.g., localStorage.removeItem('user'))
-    };
+  const finish = useCallback((r: AuthResponse) => {
+    localStorage.setItem(TOKEN_KEY, r.token);
+    setUser(r.user);
+  }, []);
 
-    return (
-        <AuthContext.Provider value={{ user, login, logout, isAuthenticated: !!user }}>
-            {children}
-        </AuthContext.Provider>
+  const login = useCallback(
+    async (email: string, password: string) =>
+      finish(await api<AuthResponse>('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) })),
+    [finish]
+  );
+
+  const register = useCallback(
+    async (input: RegisterInput) =>
+      finish(await api<AuthResponse>('/api/auth/register', { method: 'POST', body: JSON.stringify(input) })),
+    [finish]
+  );
+
+  const updateAddress = useCallback(async (area: string, address: string) => {
+    const r = await api<{ user: UserProfile }>(
+      '/api/auth/address',
+      { method: 'PUT', body: JSON.stringify({ area, address }) },
+      localStorage.getItem(TOKEN_KEY) || undefined
     );
+    setUser(r.user);
+  }, []);
+
+  const logout = useCallback(async () => {
+    const token = localStorage.getItem(TOKEN_KEY);
+    localStorage.removeItem(TOKEN_KEY);
+    setUser(null);
+    if (token) await api('/api/auth/logout', { method: 'POST' }, token).catch(() => {});
+  }, []);
+
+  const value = useMemo(
+    () => ({ user, loading, isAuthenticated: !!user, login, register, updateAddress, logout }),
+    [user, loading, login, register, updateAddress, logout]
+  );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 };
 
-// Custom hook for consuming the context within components
 export const useAuth = () => {
-    const context = useContext(AuthContext);
-    if (context === undefined) {
-        throw new Error('useAuth must be used within an AuthProvider to track system access.');
-    }
-    return context;
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error('useAuth must be used within an AuthProvider.');
+  }
+  return context;
 };

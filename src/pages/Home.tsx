@@ -1,4 +1,5 @@
 import { ArrowRight, CalendarCheck, ShieldCheck, Truck } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import styled, { keyframes } from 'styled-components';
 import {
@@ -15,17 +16,6 @@ import ProductCard from '../components/ProductCard';
 import { categories, categoryImages, products } from '../data/products';
 import { colors, media } from '../theme';
 
-const orbit = keyframes`
-  from {
-    transform: rotate(var(--a)) translateX(var(--orbit-radius)) rotate(calc(var(--a) * -1));
-  }
-
-  to {
-    transform: rotate(calc(var(--a) + 360deg)) translateX(var(--orbit-radius))
-      rotate(calc(var(--a) * -1 - 360deg));
-  }
-`;
-
 const scrollTicker = keyframes`
   0% {
     transform: translateX(0);
@@ -37,21 +27,29 @@ const scrollTicker = keyframes`
 `;
 
 const Hero = styled.section`
-  min-height: 590px;
+  min-height: 800px;
   background: linear-gradient(120deg, #eef4dd, #f8f4e7);
   display: grid;
-  grid-template-columns: 1.1fr 0.9fr;
-  align-items: center;
-  padding: 70px 8vw;
-  gap: 60px;
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
 
   ${media.tablet} {
     grid-template-columns: 1fr;
-    padding-top: 50px;
+  }
+`;
+
+const HeroContent = styled.div`
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 70px 4vw 70px 8vw;
+
+  ${media.tablet} {
+    padding: 50px 8vw;
   }
 
   ${media.mobile} {
-    min-height: 500px;
+    padding: 40px 20px;
   }
 `;
 
@@ -75,52 +73,31 @@ const HeroButtons = styled.div`
   margin-top: 30px;
 `;
 
-const HeroVisual = styled.div`
-  --orbit-radius: 250px;
-  --orbit-size: 96px;
-  height: 420px;
-  border-radius: 50% 50% 44% 56%;
-  background: #cfe5a0;
+const Slider = styled.div`
   position: relative;
-  display: grid;
-  place-items: center;
-  box-shadow: inset 0 0 0 18px #e9f2cf;
+  overflow: hidden;
+  isolation: isolate;
+  min-height: 600px;
+  background: #cfe5a0;
 
   ${media.tablet} {
-    height: 340px;
-    --orbit-radius: 115px;
-    --orbit-size: 80px;
+    min-height: 420px;
   }
 
   ${media.mobile} {
-    display: none;
-  }
-
-  strong {
-    background: #fff;
-    padding: 16px 22px;
-    border-radius: 40px;
-    z-index: 2;
+    min-height: 320px;
   }
 `;
 
-const OrbitItem = styled.span<{ $angle: number }>`
-  --a: ${(p) => p.$angle}deg;
+const Slide = styled.div<{ $state: 'active' | 'prev' | 'next' }>`
   position: absolute;
-  top: 50%;
-  left: 50%;
-  width: var(--orbit-size);
-  height: var(--orbit-size);
-  margin: calc(var(--orbit-size) / -2) 0 0 calc(var(--orbit-size) / -2);
-  border-radius: 50%;
-  overflow: hidden;
-  border: 4px solid #fff;
-  box-shadow: 0 8px 20px #173a2d33;
-  animation: ${orbit} 18s linear infinite;
+  inset: 0;
+  transform: translateX(${(p) => (p.$state === 'active' ? '0' : p.$state === 'prev' ? '-100%' : '100%')});
+  /* Only the entering and leaving slides animate, so a slide never sweeps back across the screen */
+  transition: ${(p) => (p.$state === 'next' ? 'none' : 'transform 0.9s ease-in-out')};
 
   @media (prefers-reduced-motion: reduce) {
-    animation: none;
-    transform: rotate(var(--a)) translateX(var(--orbit-radius)) rotate(calc(var(--a) * -1));
+    transition: none;
   }
 
   img {
@@ -128,6 +105,32 @@ const OrbitItem = styled.span<{ $angle: number }>`
     height: 100%;
     object-fit: cover;
     display: block;
+  }
+`;
+
+const Dots = styled.div`
+  position: absolute;
+  bottom: 56px;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+  z-index: 2;
+
+  button {
+    width: 12px;
+    height: 12px;
+    padding: 0;
+    border-radius: 50%;
+    border: 2px solid #fff;
+    background: transparent;
+    cursor: pointer;
+    box-shadow: 0 2px 6px #0003;
+  }
+
+  button[aria-current='true'] {
+    background: #fff;
   }
 `;
 
@@ -267,19 +270,37 @@ const PromoArt = styled.div`
 `;
 
 const base = import.meta.env.BASE_URL;
+// Add or remove slides here (files live in /public)
 const heroImages = [
   { src: 'b1.png', alt: 'Banana bread' },
   { src: 'j1.jpg', alt: 'Fresh juice' },
   { src: 'w1.jpg', alt: 'Waffle box' },
   { src: 'z1.png', alt: 'Zobo' },
 ];
+const SLIDE_INTERVAL_MS = 5000;
 
 export default function Home() {
+  const [current, setCurrent] = useState(0);
+  const [paused, setPaused] = useState(false);
+
+  useEffect(() => {
+    if (paused) return;
+    const t = setInterval(() => setCurrent((c) => (c + 1) % heroImages.length), SLIDE_INTERVAL_MS);
+    return () => clearInterval(t);
+  }, [paused, current]);
+
+  const slideState = (i: number) =>
+    i === current
+      ? 'active'
+      : i === (current - 1 + heroImages.length) % heroImages.length
+        ? 'prev'
+        : 'next';
+
   return (
     <>
       {/* Hero */}
       <Hero>
-        <div>
+        <HeroContent>
           <Eyebrow>Tahi-fresh convenience</Eyebrow>
           <HeroTitle>Crave it,</HeroTitle>
           <HeroTitle>Click it</HeroTitle>
@@ -295,16 +316,30 @@ export default function Home() {
               Our story
             </ButtonLink>
           </HeroButtons>
-        </div>
+        </HeroContent>
 
-        <HeroVisual>
+        <Slider
+          onMouseEnter={() => setPaused(true)}
+          onMouseLeave={() => setPaused(false)}
+          aria-roledescription="carousel"
+        >
           {heroImages.map((img, i) => (
-            <OrbitItem key={img.src} $angle={i * 90}>
+            <Slide key={img.src} $state={slideState(i)} aria-hidden={i !== current}>
               <img src={base + img.src} alt={img.alt} />
-            </OrbitItem>
+            </Slide>
           ))}
-          <strong>Freshness in every bite</strong>
-        </HeroVisual>
+          <Dots>
+            {heroImages.map((img, i) => (
+              <button
+                key={img.src}
+                type="button"
+                aria-label={`Show ${img.alt}`}
+                aria-current={i === current}
+                onClick={() => setCurrent(i)}
+              />
+            ))}
+          </Dots>
+        </Slider>
       </Hero>
 
       {/* Features strip */}
